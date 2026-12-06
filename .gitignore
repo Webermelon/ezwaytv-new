@@ -37,3 +37,4 @@ node_modules
 node_modules
 /storage/media-library/**/*
 _ide_helper.php
+/public/.well-known/
