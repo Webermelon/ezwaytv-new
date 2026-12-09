@@ -25,6 +25,7 @@ use App\Http\Controllers\Auth\ConnectSsoController;
 use App\Http\Controllers\VideoEmbedController;
 use App\Http\Controllers\LiveTvEmbedController;
 use Illuminate\Http\Request;
+use App\Http\Controllers\TvActivationController;
 
 /*
 |--------------------------------------------------------------------------
@@ -39,6 +40,12 @@ use Illuminate\Http\Request;
 
 // Auth Routes
 require __DIR__ . '/auth.php';
+
+// TV activation: a signed-in viewer enters the code shown on a TV app (Roku etc.).
+Route::get('/activate', [TvActivationController::class, 'show'])
+    ->middleware('throttle:30,1')->name('tv.activate');
+Route::post('/activate', [TvActivationController::class, 'confirm'])
+    ->middleware('throttle:10,1')->name('tv.activate.confirm');
 
 Route::get('/auth/csrf-token', function (Request $request) {
     return response()->json(['csrf_token' => $request->session()->token()])

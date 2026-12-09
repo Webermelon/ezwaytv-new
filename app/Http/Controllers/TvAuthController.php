@@ -7,6 +7,7 @@ use App\Models\TvLoginSession;
 use App\Models\User;
 use App\Models\Device;
 use App\Http\Resources\LoginResource;
+use App\Services\TvActivationCodes;
 use Auth;
 
 class TvAuthController extends Controller
@@ -32,9 +33,18 @@ class TvAuthController extends Controller
     {
         $session = TvLoginSession::createSession();
 
+        // Short code a viewer can type at /activate (added for the Roku app);
+        // session_id/expires_at stay as before for existing TV clients.
+        $code = TvActivationCodes::issue($session);
+
         return response()->json([
             'session_id' => $session->session_id,
-            'expires_at' => now()->addMinutes(5)
+            'expires_at' => now()->addMinutes(5),
+            'expires_in' => (int) max(0, now()->diffInSeconds($session->expires_at, false)),
+            'user_code' => TvActivationCodes::display($code),
+            'verification_url' => preg_replace('#^https?://#', '', TvActivationCodes::verificationUrl()),
+            'verification_url_complete' => TvActivationCodes::verificationUrl($code),
+            'qr_url' => url('/api/tv/activation-qr/' . $code),
         ]);
     }
 
@@ -151,7 +161,8 @@ class TvAuthController extends Controller
                 }
                }else{
 
-                    if ($count ==1) {
+                    // No subscription: same default limit as app/web sign-in
+                    if ($count >= (int) config('constant.DEVICE_LIMIT', 2)) {
                         $formattedDevices = collect($other_device)->map(function ($device) {
                             return [
                                 'id' => $device->id,
@@ -209,6 +220,9 @@ class TvAuthController extends Controller
         }
         $user->session_id = $session->session_id;
         $loginResource = new LoginResource($user);
+
+        // One token per confirmation: later polls with this session_id get 410.
+        $session->update(['expires_at' => $session->confirmed_at]);
 
         $message = __('messages.user_login');
 

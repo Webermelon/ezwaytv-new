@@ -427,7 +427,7 @@ protected function checkDeviceLimit(User $user, string $deviceId = null, bool $i
         }
     } else {
         // No subscription: check default limit
-        $defaultLimit = $isLoginFlow ? 1 : config('constant.DEVICE_LIMIT', 1);
+        $defaultLimit = (int) config('constant.DEVICE_LIMIT', 2);
         $shouldCheck = $isLoginFlow ? ($count >= $defaultLimit) : ($count >= $defaultLimit && $other_device->isNotEmpty());
         
         if ($shouldCheck) {

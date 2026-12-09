@@ -21,4 +21,3 @@ Route::prefix('v3')->middleware(['throttle:api'])->group(function () {
     Route::get('channel-list', [LiveTVsController::class, 'channelListV3']);
 });
 ?>
-

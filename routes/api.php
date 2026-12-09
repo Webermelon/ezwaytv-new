@@ -216,6 +216,8 @@ Route::get('app-configuration', [APISettingController::class, 'appConfiguraton']
 Route::prefix('tv')->group(function () {
     Route::get('/initiate-session', [TvAuthController::class, 'initiateSession']);
     Route::post('/check-session', [TvAuthController::class, 'checkSession']);
+    Route::get('/activation-qr/{code}', [\App\Http\Controllers\TvActivationController::class, 'qr'])
+        ->middleware('throttle:60,1');
 });
 
 $coreClient = function () {

@@ -18,7 +18,7 @@ return [
     'OTP_MAX' => 9999,
     'MICROSECOND_TO_SECOND' => 1000,
     'HOUR_TO_SECOND' => 3600,
-    'DEVICE_LIMIT' => 1,
+    'DEVICE_LIMIT' => 2, // devices allowed on accounts without a subscription
     'MIN_HOURS_TO_SHOW_DIFF' => 25,
     
     'MODULES' => [
