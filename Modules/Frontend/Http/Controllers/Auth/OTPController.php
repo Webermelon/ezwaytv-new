@@ -18,6 +18,7 @@ use App\Models\Device;
 use App\Models\Setting;
 use Modules\Frontend\Trait\LoginTrait;
 use App\Models\WebQrSession;
+use App\Models\TvLoginSession;
 
 
 class OTPController extends Controller
@@ -573,6 +574,174 @@ class OTPController extends Controller
         //         'redirect_url' => route('user.login'),
         //     ],
         // ]);
+    }
+
+    // ----- TV apps (Roku): email code sign-in without a browser session -----
+    // The TV first gets a session from /api/tv/initiate-session, then sends the
+    // email here. A correct code confirms that TV session for the user, and the
+    // TV finishes through /api/tv/check-session (device limit + API token).
+
+    private const TV_API_OTP_TTL_MINUTES = 10;
+    private const TV_API_OTP_MAX_WRONG = 5;
+
+    private function tvApiOtpKey(string $sessionId): string
+    {
+        return 'tv_api_otp:'.$sessionId;
+    }
+
+    public function sendTvApiOtp(Request $request)
+    {
+        $validated = $request->validate([
+            'email' => 'required|email|max:255',
+            'session_id' => 'required|uuid',
+        ]);
+
+        $email = $this->normalizeEmail($validated['email']);
+
+        if ($response = $this->otpBlockedResponseIfNeeded($request, $email, 'send')) {
+            return $response;
+        }
+
+        $session = TvLoginSession::where('session_id', $validated['session_id'])
+            ->whereNull('confirmed_at')
+            ->where('expires_at', '>', now())
+            ->first();
+
+        if (!$session) {
+            return response()->json([
+                'status' => false,
+                'message' => 'This sign-in has expired. Please start again.',
+            ], 410);
+        }
+
+        $coreLogin = $this->coreLoginPayloadForEmail($email);
+        if (!$coreLogin) {
+            return response()->json([
+                'status' => false,
+                'message' => 'We could not find an active eZWay TV account with that email.',
+            ], 404);
+        }
+
+        $otp = $this->makeLoginOtp();
+        $syncData = $coreLogin['sync_data'] ?? [];
+        $name = trim((string) (($syncData['first_name'] ?? '').' '.($syncData['last_name'] ?? '')));
+
+        if (!$this->sendOtpViaCore($email, $otp, $name)) {
+            return response()->json([
+                'status' => false,
+                'message' => 'We could not send the login code right now. Please wait a moment and try again.',
+            ], 503);
+        }
+
+        $expiresAt = now()->addMinutes(self::TV_API_OTP_TTL_MINUTES);
+
+        Cache::put($this->tvApiOtpKey($session->session_id), [
+            'email' => $email,
+            'otp' => $otp,
+            'wrong' => 0,
+            'expires_at' => $expiresAt->timestamp,
+            'sync_data' => $syncData,
+            'access_data' => $coreLogin['access_data'] ?? null,
+        ], $expiresAt);
+
+        // Keep the TV session open while the viewer checks their email.
+        $session->update(['expires_at' => $expiresAt]);
+
+        return response()->json([
+            'status' => true,
+            'message' => 'We sent a 4-digit login code to '.$email.'.',
+            'expires_in' => self::TV_API_OTP_TTL_MINUTES * 60,
+        ]);
+    }
+
+    public function verifyTvApiOtp(Request $request)
+    {
+        $validated = $request->validate([
+            'email' => 'required|email|max:255',
+            'session_id' => 'required|uuid',
+            'otp' => ['required', 'string', 'regex:/^[0-9]{4,6}$/'],
+        ]);
+
+        $email = $this->normalizeEmail($validated['email']);
+        $key = $this->tvApiOtpKey($validated['session_id']);
+
+        if ($response = $this->otpBlockedResponseIfNeeded($request, $email, 'verify')) {
+            return $response;
+        }
+
+        $pending = Cache::get($key);
+        if (!is_array($pending) || strcasecmp((string) ($pending['email'] ?? ''), $email) !== 0
+            || (int) ($pending['expires_at'] ?? 0) < now()->timestamp) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Your login code has expired. Please request a new one.',
+            ], 422);
+        }
+
+        if (!hash_equals((string) ($pending['otp'] ?? ''), (string) $validated['otp'])) {
+            $pending['wrong'] = (int) ($pending['wrong'] ?? 0) + 1;
+            if ($pending['wrong'] >= self::TV_API_OTP_MAX_WRONG) {
+                Cache::forget($key);
+            } else {
+                Cache::put($key, $pending, now()->setTimestamp((int) $pending['expires_at']));
+            }
+
+            if ($response = $this->recordOtpAttempt($request, $email, 'verify', self::OTP_VERIFY_MAX_ATTEMPTS)) {
+                return $response;
+            }
+
+            return response()->json([
+                'status' => false,
+                'message' => $pending['wrong'] >= self::TV_API_OTP_MAX_WRONG
+                    ? 'Too many wrong codes. Please request a new one.'
+                    : 'The code you entered is not valid.',
+            ], 422);
+        }
+
+        $session = TvLoginSession::where('session_id', $validated['session_id'])
+            ->whereNull('confirmed_at')
+            ->first();
+
+        if (!$session) {
+            Cache::forget($key);
+
+            return response()->json([
+                'status' => false,
+                'message' => 'This sign-in has expired. Please start again.',
+            ], 410);
+        }
+
+        try {
+            $user = $this->createUserFromVerifiedCoreLogin($pending);
+        } catch (\Throwable $exception) {
+            report($exception);
+
+            return response()->json([
+                'status' => false,
+                'message' => 'We could not prepare your account right now. Please try again.',
+            ], 500);
+        }
+
+        if (!$user || $user->user_type !== 'user') {
+            return response()->json([
+                'status' => false,
+                'message' => 'We could not find an active eZWay TV account with that email.',
+            ], 404);
+        }
+
+        Cache::forget($key);
+        $this->clearOtpAttempts($request, $email);
+
+        $session->update([
+            'user_id' => $user->id,
+            'confirmed_at' => now(),
+            'expires_at' => now()->addMinutes(5),
+        ]);
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Code accepted.',
+        ]);
     }
 
     private function inviteCodeExists(string $inviteCode): bool

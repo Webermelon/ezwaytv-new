@@ -216,6 +216,9 @@ Route::get('app-configuration', [APISettingController::class, 'appConfiguraton']
 Route::prefix('tv')->group(function () {
     Route::get('/initiate-session', [TvAuthController::class, 'initiateSession']);
     Route::post('/check-session', [TvAuthController::class, 'checkSession']);
+    Route::get('/guide', [\App\Http\Controllers\TvGuideController::class, 'guide'])->middleware('throttle:60,1');
+    Route::post('/otp/send', [OTPController::class, 'sendTvApiOtp'])->middleware('throttle:tv-otp-send');
+    Route::post('/otp/verify', [OTPController::class, 'verifyTvApiOtp'])->middleware('throttle:tv-otp-verify');
     Route::get('/activation-qr/{code}', [\App\Http\Controllers\TvActivationController::class, 'qr'])
         ->middleware('throttle:60,1');
 });
