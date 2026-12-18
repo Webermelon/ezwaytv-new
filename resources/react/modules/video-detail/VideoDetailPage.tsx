@@ -421,6 +421,41 @@ export function VideoDetailPage() {
   )
 }
 
+function postToEmbedHost(message: Record<string, unknown>) {
+  if (window.parent === window) return
+  window.parent.postMessage({ source: 'ezway-tv-embed', ...message }, '*')
+}
+
+/**
+ * Talks with the page that embeds this player (eZWay Connect): reports picture-in-picture, so "Back to tab"
+ * can bring the member back to the video's page, and pauses when that page is hidden.
+ * Nothing private is sent: only what the player is doing.
+ */
+function useEmbedHostMessages() {
+  useEffect(() => {
+    if (window.parent === window) return undefined
+    const playerVideo = () => document.querySelector('video')
+    const onEnter = () => postToEmbedHost({ type: 'pip', active: true })
+    // "Back to tab" leaves picture-in-picture still playing; closing the small window pauses the video.
+    const onLeave = () => window.setTimeout(() => {
+      const video = playerVideo()
+      postToEmbedHost({ type: 'pip', active: false, playing: Boolean(video && !video.paused) })
+    }, 250)
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== window.parent || event.data?.source !== 'ezway-connect') return
+      if (event.data.type === 'pause' && !document.pictureInPictureElement) playerVideo()?.pause()
+    }
+    document.addEventListener('enterpictureinpicture', onEnter, true)
+    document.addEventListener('leavepictureinpicture', onLeave, true)
+    window.addEventListener('message', onMessage)
+    return () => {
+      document.removeEventListener('enterpictureinpicture', onEnter, true)
+      document.removeEventListener('leavepictureinpicture', onLeave, true)
+      window.removeEventListener('message', onMessage)
+    }
+  }, [])
+}
+
 export function VideoEmbedPage() {
   const slug = getEmbedSlugFromPath()
   const ondemandChannel = getQueryValue('ondemand_channel')
@@ -428,7 +463,10 @@ export function VideoEmbedPage() {
   const autoplay = getQueryValue('autoplay') === '1'
   const muted = autoplay || getQueryValue('muted') === '1'
   const isHeroPromo = getQueryValue('hero') === '1'
+  // Embedded in eZWay Connect: Connect moves between its own video pages, so the player tells it what happens.
+  const inConnect = getQueryValue('parent') === 'connect'
   const [isPlaying, setIsPlaying] = useState(false)
+  useEmbedHostMessages()
   const embedViewRef = useRef<string | null>(null)
   const embedPlayRef = useRef<string | null>(null)
   const videoQuery = useQuery({
@@ -515,6 +553,10 @@ export function VideoEmbedPage() {
               onPause={() => setIsPlaying(false)}
               onEnded={() => {
                 setIsPlaying(false)
+                if (inConnect) {
+                  postToEmbedHost({ type: 'ended' })
+                  return
+                }
                 if (nextPlaylistVideo?.slug && effectivePlaylistId) {
                   window.location.href = buildPlaylistEmbedUrl(nextPlaylistVideo, channelId, effectivePlaylistId, true)
                 }
@@ -652,7 +694,7 @@ function EmbedBrandBadge({ compact, video, ondemandChannel }: { compact: boolean
       aria-label={`Watch on ${displayName}`}
       title={`Watch on ${displayName}`}
       className={[
-        'absolute bottom-4 right-4 z-50 inline-flex h-10 items-center gap-2 rounded-md border border-white/14 bg-black/62 shadow-xl shadow-black/40 backdrop-blur-md transition hover:bg-black/82 sm:bottom-5 sm:right-5',
+        'absolute bottom-16 right-4 z-50 inline-flex h-10 items-center gap-2 rounded-md border border-white/14 bg-black/62 shadow-xl shadow-black/40 backdrop-blur-md transition hover:bg-black/82 sm:right-5',
         compact ? 'max-w-[38%] px-2.5' : 'max-w-[58%] px-3',
       ].join(' ')}
     >
