@@ -428,7 +428,8 @@ function postToEmbedHost(message: Record<string, unknown>) {
 
 /**
  * Talks with the page that embeds this player (eZWay Connect): reports picture-in-picture, so "Back to tab"
- * can bring the member back to the video's page, and pauses when that page is hidden.
+ * can bring the member back to the video's page, reports when the video starts playing (Connect counts plays
+ * in its own analytics), and pauses when that page is hidden.
  * Nothing private is sent: only what the player is doing.
  */
 function useEmbedHostMessages() {
@@ -436,6 +437,9 @@ function useEmbedHostMessages() {
     if (window.parent === window) return undefined
     const playerVideo = () => document.querySelector('video')
     const onEnter = () => postToEmbedHost({ type: 'pip', active: true })
+    const onPlay = (event: Event) => {
+      if (event.target instanceof HTMLVideoElement) postToEmbedHost({ type: 'play' })
+    }
     // "Back to tab" leaves picture-in-picture still playing; closing the small window pauses the video.
     const onLeave = () => window.setTimeout(() => {
       const video = playerVideo()
@@ -447,10 +451,12 @@ function useEmbedHostMessages() {
     }
     document.addEventListener('enterpictureinpicture', onEnter, true)
     document.addEventListener('leavepictureinpicture', onLeave, true)
+    document.addEventListener('play', onPlay, true)
     window.addEventListener('message', onMessage)
     return () => {
       document.removeEventListener('enterpictureinpicture', onEnter, true)
       document.removeEventListener('leavepictureinpicture', onLeave, true)
+      document.removeEventListener('play', onPlay, true)
       window.removeEventListener('message', onMessage)
     }
   }, [])
