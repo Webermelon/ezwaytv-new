@@ -2,9 +2,11 @@ import path from 'node:path'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { spacesCdn } from './resources/react/lib/cdn.js'
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  // spacesCdn: Spaces links written into the app's code load from the CDN.
+  plugins: [react(), tailwindcss(), spacesCdn()],
   publicDir: false,
   resolve: {
     alias: {

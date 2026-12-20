@@ -23,6 +23,8 @@ class Kernel extends HttpKernel
         \Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull::class,
         \App\Http\Middleware\SecurityHeaders::class,
         \App\Http\Middleware\RecordTvEvents::class,
+        // Every Spaces link sent to the site, the apps and the embed in eZWay Connect points at the CDN.
+        \App\Http\Middleware\UseSpacesCdn::class,
         // \App\Http\Middleware\JsonResponseMiddleware::class,
     ];
 
