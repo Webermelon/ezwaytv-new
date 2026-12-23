@@ -69,4 +69,16 @@ class AuthorChannelRating extends Model
                 : null,
         ];
     }
+
+    /** Rating response shared by the website, app and Core endpoints. */
+    public static function payloadFor(AuthorChannel $channel, ?int $userId = null): array
+    {
+        $isOwner = $userId !== null && (int) $channel->user_id === $userId;
+
+        return static::summaryFor($channel->id, $userId) + [
+            'channel_id' => $channel->id,
+            'can_rate' => $userId !== null && ! $isOwner,
+            'is_owner' => $isOwner,
+        ];
+    }
 }

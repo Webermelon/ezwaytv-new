@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\Private\CoreOnDemandPublishingController;
+use App\Http\Controllers\Api\Private\CoreOnDemandRatingController;
 use App\Http\Controllers\Api\Private\CoreTvAccessController;
 use App\Http\Controllers\Auth\API\AuthController;
 use App\Http\Controllers\Auth\WebQrLoginController;
@@ -52,6 +53,12 @@ Route::prefix('private/core')->middleware([\App\Http\Middleware\VerifyCorePrivat
     Route::get('on-demand/channels', [CoreOnDemandPublishingController::class, 'channels']);
     Route::post('on-demand/channels', [CoreOnDemandPublishingController::class, 'storeChannel']);
     Route::put('on-demand/channels/{channel}', [CoreOnDemandPublishingController::class, 'updateChannel'])->whereNumber('channel');
+    // Channel ratings by username or ID. Core's IP is shared by every user, so throttle:api would be too low.
+    Route::controller(CoreOnDemandRatingController::class)->withoutMiddleware('throttle:api')->middleware('throttle:600,1')->group(function () {
+        Route::get('on-demand/channels/{channel}/rating', 'show');
+        Route::post('on-demand/channels/{channel}/rating', 'store');
+        Route::delete('on-demand/channels/{channel}/rating', 'destroy');
+    });
     Route::get('on-demand/channels/{channel}/videos', [CoreOnDemandPublishingController::class, 'videos'])->whereNumber('channel');
     Route::get('on-demand/channels/{channel}/videos/available', [CoreOnDemandPublishingController::class, 'availableVideos'])->whereNumber('channel');
     Route::post('on-demand/channels/{channel}/videos', [CoreOnDemandPublishingController::class, 'storeVideo'])->whereNumber('channel');

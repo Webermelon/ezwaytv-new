@@ -28,7 +28,7 @@ class AuthorChannelRatingController extends Controller
         // Public route: honour a session login or an optional Bearer token.
         $user = Auth::user() ?? $request->user('sanctum');
 
-        return ApiResponse::success($this->payload($channel, $user?->id), 'Channel rating');
+        return ApiResponse::success(AuthorChannelRating::payloadFor($channel, $user?->id), 'Channel rating');
     }
 
     /**
@@ -60,7 +60,7 @@ class AuthorChannelRatingController extends Controller
             ['rating' => (int) $validated['rating']],
         );
 
-        return ApiResponse::success($this->payload($channel, $user->id), 'Thanks for rating this channel.');
+        return ApiResponse::success(AuthorChannelRating::payloadFor($channel, $user->id), 'Thanks for rating this channel.');
     }
 
     /**
@@ -83,22 +83,11 @@ class AuthorChannelRatingController extends Controller
             ->where('user_id', $user->id)
             ->delete();
 
-        return ApiResponse::success($this->payload($channel, $user->id), 'Your rating was removed.');
+        return ApiResponse::success(AuthorChannelRating::payloadFor($channel, $user->id), 'Your rating was removed.');
     }
 
     private function findChannel(string $username): ?AuthorChannel
     {
         return AuthorChannel::where('username', $username)->where('is_active', 1)->first();
-    }
-
-    private function payload(AuthorChannel $channel, ?int $userId): array
-    {
-        $summary = AuthorChannelRating::summaryFor($channel->id, $userId);
-
-        return $summary + [
-            'channel_id' => $channel->id,
-            'can_rate' => $userId !== null && (int) $channel->user_id !== $userId,
-            'is_owner' => $userId !== null && (int) $channel->user_id === $userId,
-        ];
     }
 }
