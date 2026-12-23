@@ -72,6 +72,11 @@ class AuthorChannel extends Model
         return $slug;
     }
 
+    public function ratings()
+    {
+        return $this->hasMany(AuthorChannelRating::class, 'author_channel_id');
+    }
+
     public function videos()
     {
         // Video model lives in the Video module

@@ -13,6 +13,7 @@ import { isNativeIosApp } from '@/lib/native-platform'
 import { useSpaPath } from '@/lib/spa-router'
 import type { MediaItem } from '@/modules/home/types'
 import { loadOnDemandChannels, loadOnDemandProfile } from './ondemandApi'
+import { ChannelRatingChip, ChannelRatingPanel } from './ChannelRating'
 
 type ShareIconProps = {
   className?: string
@@ -343,6 +344,8 @@ function ProfilePanel({
             </Button>
           </div>
         </div>
+
+        <ChannelRatingPanel profile={profile} />
 
         <ChannelAbout description={profile.description} />
 
@@ -1092,6 +1095,11 @@ function ChannelCard({ channel }: { channel: MediaItem }) {
                 {formatCompactNumber(channelViews)} total views
               </p>
             ) : null}
+            <ChannelRatingChip
+              average={channel.rating?.average}
+              count={channel.rating?.count}
+              className="rounded-sm bg-white/[0.06] px-2 py-0.5 text-[11px] font-black text-white/80"
+            />
           </div>
         </div>
         <span className="col-span-2 mt-1 inline-flex h-9 items-center justify-center gap-2 rounded-md bg-white px-3 text-xs font-black text-black shadow-sm transition group-hover:bg-primary group-hover:text-black">
@@ -1107,7 +1115,12 @@ function ChannelListItem({ channel, active }: { channel: MediaItem; active: bool
   const href = channel.username ? `/on-demand/${channel.username}` : '/on-demand'
   const videoCountLabel = formatVideoCount(channelVideoCount(channel))
   const channelViews = channelTotalViews(channel)
-  const statsLabel = channelViews !== null ? `${videoCountLabel} · ${formatCompactNumber(channelViews)} total views` : videoCountLabel
+  const ratingAverage = channel.rating?.count ? channel.rating.average : null
+  const statsLabel = [
+    videoCountLabel,
+    channelViews !== null ? `${formatCompactNumber(channelViews)} total views` : null,
+    ratingAverage !== null && ratingAverage !== undefined ? `★ ${Number(ratingAverage).toFixed(1)}` : null,
+  ].filter(Boolean).join(' · ')
 
   return (
     <a

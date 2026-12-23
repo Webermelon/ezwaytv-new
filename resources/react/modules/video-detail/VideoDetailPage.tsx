@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Calendar, Check, Clock, Code2, Copy, Eye, ListVideo, Lock, MessageCircle, Play, Share2, Star, Tv, UsersRound } from 'lucide-react'
+import { Calendar, Check, ChevronDown, Clock, Code2, Copy, Eye, ListVideo, Lock, MessageCircle, Play, Share2, Star, Tv, UsersRound } from 'lucide-react'
 
 import { AppHeader } from '@/components/AppHeader'
 import { Badge } from '@/components/ui/badge'
@@ -12,6 +12,7 @@ import { useBranding } from '@/lib/branding'
 import { isNativeIosApp } from '@/lib/native-platform'
 import type { MediaItem } from '@/modules/home/types'
 import { loadOnDemandProfile } from '@/modules/ondemand/ondemandApi'
+import { ChannelRating } from '@/modules/ondemand/ChannelRating'
 import { PublicPage } from '@/modules/public/PublicPage'
 import { VideoJsPlayer } from './VideoJsPlayer'
 import { loadContentStats, loadEmbeddedVideoDetail, loadVideoAds, loadVideoDetail, trackVideoPlay, trackVideoView, updateWatchTime, type ContentStats, type VideoAd } from './videoDetailApi'
@@ -97,6 +98,7 @@ export function VideoDetailPage() {
   const videoId = video?.id
   const channelId = video?.ondemand_channel_context?.id ?? ondemandChannel
   const channelUsername = video?.ondemand_channel_context?.username
+  const channelRatingUsername = video?.author_channels?.[0]?.username ?? channelUsername ?? ''
   const detectedPlaylistId = video?.playlist_context?.id ? String(video.playlist_context.id) : null
   const effectivePlaylistId = playlistId || detectedPlaylistId
   const shouldLoadPlaylistContext = Boolean(channelUsername && (effectivePlaylistId || channelId))
@@ -302,26 +304,34 @@ export function VideoDetailPage() {
 
           <section className="border-b border-white/10 bg-[#050505] px-3 py-5 sm:px-6 lg:px-8">
             <div className="w-full">
-              <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
+              <div className="flex flex-col gap-3 sm:gap-5 xl:flex-row xl:items-start xl:justify-between">
                 <div className="min-w-0 flex-1">
                   <h1 className="line-clamp-2 text-xl font-black leading-snug text-white sm:text-2xl lg:text-[1.8rem]">
                     {cleanDisplayText(video.name, 'Video')}
                   </h1>
-                  <div className="mt-3">
+                  <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-3.5">
                     <ChannelIdentity video={video} />
-                  </div>
-                  <div className="mt-4 flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.12em] text-white/52">
-                    {!(isNativeIosApp() && video.access?.toLowerCase() === 'free') ? (
-                      <Badge className="rounded-sm bg-primary text-black">{video.access ?? 'video'}</Badge>
-                    ) : null}
-                    {isSubscriptionLocked ? <Badge variant="outline" className="border-primary/50 bg-primary/10 text-primary">Premium</Badge> : null}
-                    {video.is_restricted ? <Badge variant="outline" className="border-white/16 text-white/76">Age restricted</Badge> : null}
-                    {channelId ? <Badge variant="outline" className="border-white/16 text-white/76">On Demand</Badge> : null}
+                    {/* sm+: rating sits beside the channel name. Phones show it under Share / Connect instead. */}
+                    <div className="hidden sm:contents">
+                      <ChannelRating
+                        username={channelRatingUsername}
+                        variant="inline"
+                        className="sm:order-2 sm:border-l sm:border-white/10 sm:pl-6"
+                      />
+                    </div>
+                    <div className="order-2 flex basis-full flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.12em] text-white/52 empty:hidden sm:order-3 sm:mt-1">
+                      {!(isNativeIosApp() && video.access?.toLowerCase() === 'free') ? (
+                        <Badge className="rounded-sm bg-primary text-black">{video.access ?? 'video'}</Badge>
+                      ) : null}
+                      {isSubscriptionLocked ? <Badge variant="outline" className="border-primary/50 bg-primary/10 text-primary">Premium</Badge> : null}
+                      {video.is_restricted ? <Badge variant="outline" className="border-white/16 text-white/76">Age restricted</Badge> : null}
+                      {channelId ? <Badge variant="outline" className="border-white/16 text-white/76">On Demand</Badge> : null}
+                    </div>
                   </div>
                 </div>
 
                 <div className="flex shrink-0 flex-col gap-3 xl:items-end">
-                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-white/58 xl:justify-end">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-white/58 sm:gap-x-5 sm:text-sm xl:justify-end">
                     <PlayerStats stats={contentStats} />
                     {video.release_date ? (
                       <span className="inline-flex items-center gap-2">
@@ -382,12 +392,16 @@ export function VideoDetailPage() {
                       }).catch(() => undefined)
                     }}
                   />
-                  <Button asChild variant="secondary" className="bg-white/14 text-white hover:bg-white/24">
+                  <Button asChild size="lg" variant="secondary" className="bg-white/14 text-white hover:bg-white/24 max-sm:flex-1">
                     <a href="https://ezwayconnect.com" target="_blank" rel="noreferrer">
                       <UsersRound className="h-5 w-5" />
                       Connect
                     </a>
                   </Button>
+                  </div>
+
+                  <div className="sm:hidden">
+                    <ChannelRating username={channelRatingUsername} variant="inline" />
                   </div>
                 </div>
               </div>
@@ -906,6 +920,8 @@ function ChannelBadge({ channel }: { channel: AuthorChannel }) {
   )
 }
 
+const PLAYLIST_COLLAPSED_KEY = 'ezway:playlist-collapsed'
+
 function PlaylistWatchPanel({
   playlist,
   videos,
@@ -924,9 +940,45 @@ function PlaylistWatchPanel({
   channelName?: string | null
 }) {
   const safeIndex = currentIndex >= 0 ? currentIndex : 0
+  const listRef = useRef<HTMLDivElement | null>(null)
+  // Below xl the panel is stacked under the player, so let viewers fold it away.
+  // The choice is remembered across videos.
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem(PLAYLIST_COLLAPSED_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const nextVideo = videos.length > 1 ? videos[(safeIndex + 1) % videos.length] : null
+
+  function toggleCollapsed() {
+    setCollapsed((value) => {
+      const next = !value
+      try {
+        window.localStorage.setItem(PLAYLIST_COLLAPSED_KEY, next ? '1' : '0')
+      } catch {
+        // storage unavailable (private mode) — keep in-memory state only
+      }
+      return next
+    })
+  }
+
+  // Scroll the list itself (not the page) so the playing video is visible.
+  useEffect(() => {
+    const list = listRef.current
+    const active = list?.querySelector<HTMLElement>('[data-active="true"]')
+    if (!list || !active) return
+    list.scrollTop = Math.max(0, active.offsetTop - active.offsetHeight)
+  }, [currentVideo.id, videos.length, collapsed])
 
   return (
-    <aside className="flex flex-col overflow-hidden rounded-md border border-white/12 bg-[#151515] shadow-2xl shadow-black/35 sm:h-[80svh] sm:min-h-[420px] xl:max-h-[80svh]">
+    <aside
+      className={[
+        'flex flex-col overflow-hidden rounded-md border border-white/12 bg-[#151515] shadow-2xl shadow-black/35 xl:max-h-[80svh]',
+        collapsed ? 'xl:h-[80svh] xl:min-h-[420px]' : 'sm:h-[80svh] sm:min-h-[420px]',
+      ].join(' ')}
+    >
       <div className="border-b border-white/10 bg-white/[0.045] px-4 py-3">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -935,14 +987,42 @@ function PlaylistWatchPanel({
               {[channelName, `${safeIndex + 1} / ${videos.length}`].filter(Boolean).join(' · ')}
             </p>
           </div>
-          <Badge className="shrink-0 rounded-sm bg-black/55 text-white">
-            <ListVideo className="mr-1 h-3.5 w-3.5" />
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            aria-expanded={!collapsed}
+            aria-controls="playlist-watch-list"
+            aria-label={collapsed ? 'Expand playlist' : 'Collapse playlist'}
+            title={collapsed ? 'Expand playlist' : 'Collapse playlist'}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-sm border border-white/12 bg-black/55 px-2.5 text-xs font-black text-white transition hover:border-primary/55 hover:bg-primary/14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary xl:pointer-events-none xl:h-auto xl:border-transparent xl:py-0.5"
+          >
+            <ListVideo className="h-3.5 w-3.5" />
             {videos.length}
-          </Badge>
+            <ChevronDown className={['h-4 w-4 transition-transform xl:hidden', collapsed ? '' : 'rotate-180'].join(' ')} />
+          </button>
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
+      {collapsed && nextVideo ? (
+        <a
+          href={buildPlaylistWatchUrl(nextVideo, channelId, playlistId)}
+          className="flex items-center gap-2 px-4 py-2.5 text-xs text-white/62 transition hover:bg-white/[0.06] hover:text-white xl:hidden"
+        >
+          <Play className="h-3.5 w-3.5 shrink-0 fill-primary text-primary" />
+          <span className="shrink-0 font-bold uppercase tracking-wide text-white/46">Up next</span>
+          <span className="min-w-0 truncate font-semibold">{cleanDisplayText(nextVideo.name, 'Video')}</span>
+        </a>
+      ) : null}
+
+      {/* Mobile: cap at ~10 rows (84px each) and scroll; sm+ uses the panel's fixed height. */}
+      <div
+        ref={listRef}
+        id="playlist-watch-list"
+        className={[
+          'relative max-h-[840px] min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin] sm:max-h-none',
+          collapsed ? 'hidden xl:block' : '',
+        ].join(' ')}
+      >
         {videos.map((item, index) => {
           const active = String(item.id) === String(currentVideo.id) || item.slug === currentVideo.slug
           const image = item.poster_image ?? item.poster_tv_image ?? item.thumbnail_url ?? item.cover_image_url ?? item.details?.thumbnail_image
@@ -952,6 +1032,7 @@ function PlaylistWatchPanel({
             <a
               key={`${playlist.id}-${item.id}`}
               href={href}
+              data-active={active ? 'true' : undefined}
               className={[
                 'grid grid-cols-[22px_112px_minmax(0,1fr)] gap-2.5 border-b border-white/8 px-3 py-2.5 transition last:border-b-0 sm:grid-cols-[26px_132px_minmax(0,1fr)]',
                 active ? 'bg-primary/14 text-white' : 'text-white/82 hover:bg-white/[0.06] hover:text-white',
@@ -1122,7 +1203,7 @@ function ShareMenu({
   }, [open])
 
   return (
-    <div ref={menuRef} className="relative z-[90] max-sm:static">
+    <div ref={menuRef} className="relative z-[90] max-sm:contents">
       <Button
         type="button"
         size="lg"
@@ -1130,7 +1211,7 @@ function ShareMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="bg-white/14 text-white hover:bg-white/24"
+        className="bg-white/14 text-white hover:bg-white/24 max-sm:flex-1"
       >
         <Share2 className="h-5 w-5" />
         Share
@@ -1140,7 +1221,7 @@ function ShareMenu({
         className={[
           'absolute right-0 top-full z-[120] mt-3 w-[min(24rem,calc(100vw-2rem))] rounded-md border border-white/12 bg-[#111]/98 p-3 shadow-2xl shadow-black/50 backdrop-blur transition',
           open ? 'visible opacity-100' : 'pointer-events-none invisible opacity-0',
-          'max-sm:static max-sm:w-full max-sm:basis-full max-sm:shadow-none',
+          'max-sm:static max-sm:order-last max-sm:mt-0 max-sm:w-full max-sm:basis-full max-sm:shadow-none',
           open ? 'max-sm:block' : 'max-sm:hidden',
         ].join(' ')}
       >

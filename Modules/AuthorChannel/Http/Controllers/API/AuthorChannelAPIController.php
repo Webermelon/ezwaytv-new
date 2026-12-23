@@ -5,6 +5,7 @@ namespace Modules\AuthorChannel\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use App\Http\Responses\ApiResponse;
 use App\Models\AuthorChannel;
+use App\Models\AuthorChannelRating;
 use App\Models\MobileSetting;
 use App\Services\TvAnalyticsStorage;
 use Illuminate\Http\Request;
@@ -54,6 +55,9 @@ class AuthorChannelAPIController extends Controller
     {
         $query = AuthorChannel::where('is_active', 1)
             ->with('plan:id,name,level')
+            ->when(AuthorChannelRating::tableReady(), fn ($query) => $query
+                ->withAvg('ratings', 'rating')
+                ->withCount('ratings'))
             ->withCount([
                 'videos' => fn ($query) => $query
                     ->where('videos.status', 1)
@@ -128,6 +132,9 @@ class AuthorChannelAPIController extends Controller
                     ->whereNull('videos.deleted_at')
                     ->where('videos.status', 1),
             ])
+            ->when(AuthorChannelRating::tableReady(), fn ($query) => $query
+                ->withAvg('ratings', 'rating')
+                ->withCount('ratings'))
             ->withCount([
                 'videos' => fn ($query) => $query
                     ->where('videos.status', 1)
@@ -221,6 +228,9 @@ class AuthorChannelAPIController extends Controller
         $userId = Auth::id();
         $channels = AuthorChannel::where('user_id', $userId)
             ->with('plan:id,name,level')
+            ->when(AuthorChannelRating::tableReady(), fn ($query) => $query
+                ->withAvg('ratings', 'rating')
+                ->withCount('ratings'))
             ->withCount([
                 'videos' => fn ($query) => $query
                     ->where('videos.status', 1)
@@ -372,6 +382,7 @@ class AuthorChannelAPIController extends Controller
             'is_premium' => $access === 'paid',
             'show_premium_badge' => $access === 'paid' && ! $hasContentAccess,
             'stats' => $this->channelStats($channel),
+            'rating' => $this->channelRating($channel),
         ];
 
         if ($includeDescription) {
@@ -385,6 +396,21 @@ class AuthorChannelAPIController extends Controller
         }
 
         return $data;
+    }
+
+    private function channelRating(AuthorChannel $channel): array
+    {
+        if (! AuthorChannelRating::tableReady()) {
+            return ['average' => null, 'count' => 0];
+        }
+
+        $count = (int) ($channel->ratings_count ?? $channel->ratings()->count());
+        $average = $channel->ratings_avg_rating ?? ($count > 0 ? $channel->ratings()->avg('rating') : null);
+
+        return [
+            'average' => $count > 0 && $average !== null ? round((float) $average, 1) : null,
+            'count' => $count,
+        ];
     }
 
     private function formatPlaylist($playlist): array

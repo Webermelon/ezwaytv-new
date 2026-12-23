@@ -88,6 +88,10 @@ export type MediaItem = {
     subtitle_file?: string | null
     is_default?: boolean | number | string | null
   }> | null
+  rating?: {
+    average?: number | null
+    count?: number | null
+  } | null
   stats?: {
     real_views?: number | null
     boost_views?: number | null
