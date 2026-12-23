@@ -13,7 +13,7 @@ import { isNativeIosApp } from '@/lib/native-platform'
 import { useSpaPath } from '@/lib/spa-router'
 import type { MediaItem } from '@/modules/home/types'
 import { loadOnDemandChannels, loadOnDemandProfile } from './ondemandApi'
-import { ChannelRatingChip, ChannelRatingPanel } from './ChannelRating'
+import { ChannelRatingChip, ChannelRatingPanel, SHOW_CHANNEL_RATINGS } from './ChannelRating'
 
 type ShareIconProps = {
   className?: string
@@ -1115,7 +1115,7 @@ function ChannelListItem({ channel, active }: { channel: MediaItem; active: bool
   const href = channel.username ? `/on-demand/${channel.username}` : '/on-demand'
   const videoCountLabel = formatVideoCount(channelVideoCount(channel))
   const channelViews = channelTotalViews(channel)
-  const ratingAverage = channel.rating?.count ? channel.rating.average : null
+  const ratingAverage = SHOW_CHANNEL_RATINGS && channel.rating?.count ? channel.rating.average : null
   const statsLabel = [
     videoCountLabel,
     channelViews !== null ? `${formatCompactNumber(channelViews)} total views` : null,

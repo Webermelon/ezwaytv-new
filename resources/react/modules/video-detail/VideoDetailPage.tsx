@@ -400,7 +400,7 @@ export function VideoDetailPage() {
                   </Button>
                   </div>
 
-                  <div className="sm:hidden">
+                  <div className="empty:hidden sm:hidden">
                     <ChannelRating username={channelRatingUsername} variant="inline" />
                   </div>
                 </div>

@@ -7,6 +7,9 @@ import { isNativeIosApp } from '@/lib/native-platform'
 import type { MediaItem } from '@/modules/home/types'
 import { loadChannelRating, removeChannelRating, saveChannelRating, type ChannelRatingSummary } from './ondemandApi'
 
+/** Channel ratings are temporarily hidden. Set to true and rebuild to show them again. */
+export const SHOW_CHANNEL_RATINGS: boolean = false
+
 const STARS = [1, 2, 3, 4, 5]
 const LABELS = ['', 'Poor', 'Fair', 'Good', 'Great', 'Excellent']
 
@@ -25,7 +28,7 @@ export function ChannelRatingChip({
   className?: string
 }) {
   const total = Number(count ?? 0)
-  if (!total || average === null || average === undefined) return null
+  if (!SHOW_CHANNEL_RATINGS || !total || average === null || average === undefined) return null
 
   return (
     <span
@@ -70,7 +73,7 @@ export function ChannelRating({
   const ratingQuery = useQuery({
     queryKey,
     queryFn: () => loadChannelRating(username),
-    enabled: Boolean(username),
+    enabled: SHOW_CHANNEL_RATINGS && Boolean(username),
     staleTime: 30_000,
   })
 
@@ -106,7 +109,7 @@ export function ChannelRating({
     },
   })
 
-  if (!username) return null
+  if (!SHOW_CHANNEL_RATINGS || !username) return null
 
   const canInteract = !summary.is_owner && !(isNativeIosApp() && !window.isAuthenticated)
   const current = summary.user_rating ?? 0
