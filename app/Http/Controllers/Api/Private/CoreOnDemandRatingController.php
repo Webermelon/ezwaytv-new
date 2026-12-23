@@ -35,13 +35,13 @@ class CoreOnDemandRatingController extends Controller
             $user = null;
             $conflict = true;
         }
-        $payload = AuthorChannelRating::payloadFor($model, $user?->id);
+        $active = $user && $this->access->viewerIsActive($user);
+        $payload = AuthorChannelRating::payloadFor($model, $active ? $user->id : null);
 
-        if ($user) {
-            $payload['can_rate'] = $payload['can_rate'] && $this->access->viewerIsActive($user);
-        } else {
+        if (! $active) {
             // A known Core/Connect user without a TV account gets one on their first rating.
-            $payload['can_rate'] = ! $conflict && (isset($data['core_user_id']) || isset($data['connect_user_id']));
+            $payload['can_rate'] = ! $conflict && ! $user && ! empty($data['email'])
+                && (isset($data['core_user_id']) || isset($data['connect_user_id']));
         }
 
         return ApiResponse::success($payload, 'Channel rating');
@@ -94,6 +94,7 @@ class CoreOnDemandRatingController extends Controller
         return [
             'core_user_id' => [$required ? $presence.':connect_user_id' : $presence, 'integer', 'min:1'],
             'connect_user_id' => [$required ? $presence.':core_user_id' : $presence, 'integer', 'min:1'],
+            'legacy_network_user_id' => ['nullable', 'integer', 'min:1'],
             'email' => ['nullable', 'email', 'max:191'],
             'username' => ['nullable', 'string', 'max:190'],
             'first_name' => ['nullable', 'string', 'max:190'],

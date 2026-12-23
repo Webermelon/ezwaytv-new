@@ -23,8 +23,12 @@ class CoreTvAccessService
         
         $username = trim((string) ($data['username'] ?? ''));
         
-        $user = User::withTrashed()->where('network_user_id', $coreUserId)->first();
-        
+        // A verified Connect link takes priority over an old Network-number collision.
+        $user = $connectUserId > 0
+            ? User::withTrashed()->where('connect_user_id', $connectUserId)->first()
+            : null;
+        $user ??= User::withTrashed()->where('network_user_id', $coreUserId)->first();
+
         $email = strtolower(trim((string) ($user?->email ?? $data['email'] ?? $request?->input('email') ?? '')));
 
         if (! $user && $email !== '') {
@@ -50,6 +54,11 @@ class CoreTvAccessService
         if ($connectUserId > 0) {
             $values['connect_user_id'] = $connectUserId;
         }
+        // Do not erase an established legacy Network link after its Connect ID is corrected.
+        if ($user && $user->network_user_id) {
+            $values['network_user_id'] = $user->network_user_id;
+            $values['is_network_user'] = $user->is_network_user;
+        }
 
         if ($user) {
             if ($user->trashed()) {
@@ -65,80 +74,95 @@ class CoreTvAccessService
         return User::query()->create($values);
     }
 
-    /**
-     * Read-only lookup of the TV account behind a Core/Connect user. Unlike syncUser(),
-     * it never creates, renames, restores or reactivates an account.
-     */
+    /** Resolve a Core member by Connect ID. Email and a separately named legacy ID detect conflicts. */
     public function findViewer(array $data): ?User
     {
-        $coreUserId = (int) ($data['core_user_id'] ?? 0);
-        $connectUserId = (int) ($data['connect_user_id'] ?? 0);
+        $coreId = (int) ($data['core_user_id'] ?? 0);
+        $connectId = (int) ($data['connect_user_id'] ?? 0);
+        $legacyId = (int) ($data['legacy_network_user_id'] ?? 0);
         $email = strtolower(trim((string) ($data['email'] ?? '')));
 
-        if ($coreUserId > 0 && $user = User::withTrashed()->where('network_user_id', $coreUserId)->first()) {
-            return $user;
+        if ($coreId && $connectId && $coreId !== $connectId) {
+            $this->viewerConflict($data, 'connect_ids_disagree');
+        }
+        $connectId = $connectId ?: $coreId;
+
+        $byConnect = $connectId ? User::withTrashed()->where('connect_user_id', $connectId)->get() : collect();
+        $byLegacy = $legacyId ? User::withTrashed()->where('network_user_id', $legacyId)->get() : collect();
+        $byEmail = $email !== '' ? User::withTrashed()->whereRaw('LOWER(TRIM(email)) = ?', [$email])->get() : collect();
+        $candidates = $byConnect->concat($byLegacy)->concat($byEmail)->unique('id');
+
+        if ($byConnect->count() > 1 || $byLegacy->count() > 1 || $byEmail->count() > 1 || $candidates->count() > 1) {
+            $this->viewerConflict($data, 'multiple_tv_accounts');
         }
 
-        $user = $connectUserId > 0 ? User::withTrashed()->where('connect_user_id', $connectUserId)->first() : null;
-        if (! $user && $email !== '') {
-            $user = User::withTrashed()->where('email', $email)->first();
+        $user = $candidates->first();
+        if (! $user) {
+            return null;
         }
 
-        // Never act for an account that is already linked to somebody else.
-        if ($user && (($coreUserId > 0 && $user->network_user_id && (int) $user->network_user_id !== $coreUserId)
-            || ($connectUserId > 0 && $user->connect_user_id && (int) $user->connect_user_id !== $connectUserId))) {
-            abort(ApiResponse::error('This user is linked to a different TV account.', 409));
+        // An email match alone cannot establish ownership. An old Network ID is
+        // corroborating evidence, never a substitute for the current Connect link.
+        if (! $connectId || $byConnect->isEmpty()
+            || ($email !== '' && $byEmail->isEmpty())
+            || ($legacyId && $byLegacy->isEmpty())) {
+            $this->viewerConflict($data, 'unverified_tv_link');
         }
 
         return $user;
     }
 
-    /** Find the viewer, or create their TV account, and remember the Core/Connect link. */
+    private function viewerConflict(array $data, string $reason): never
+    {
+        Log::warning('Core TV rating viewer identity conflict', [
+            'reason' => $reason,
+            'core_user_id' => $data['core_user_id'] ?? null,
+            'connect_user_id' => $data['connect_user_id'] ?? null,
+            'legacy_network_user_id' => $data['legacy_network_user_id'] ?? null,
+        ]);
+        abort(ApiResponse::error('TV account identity needs review.', 409));
+    }
+
+    /** Create only a genuinely new viewer; never use broad account sync for rating writes. */
     public function findOrCreateViewer(array $data): User
     {
         $user = $this->findViewer($data);
-
-        if (! $user) {
-            abort_if(blank($data['email'] ?? null), ApiResponse::error(
-                'An email is required to create this user\'s TV account.', 422, ['email' => ['The email field is required.']]
-            ));
-
-            try {
-                $user = $this->syncUser(array_filter($data, 'filled') + ['username' => 'connect_'.($data['connect_user_id'] ?? $data['core_user_id'])]);
-            } catch (UniqueConstraintViolationException $exception) {
-                // A simultaneous request created the same account first.
-                $user = $this->findViewer($data) ?? throw $exception;
-            }
+        if ($user) {
+            return $user;
         }
 
-        if ($this->viewerIsActive($user)) {
-            $this->linkViewer($user, $data);
-        }
+        $connectId = (int) ($data['connect_user_id'] ?? $data['core_user_id'] ?? 0);
+        $email = strtolower(trim((string) ($data['email'] ?? '')));
+        abort_if(! $connectId || $email === '', ApiResponse::error(
+            'A Connect ID and email are required to create a TV account.', 422, ['email' => ['The email field is required.']]
+        ));
 
-        return $user;
+        try {
+            $user = new User;
+            $user->forceFill([
+                'connect_user_id' => $connectId,
+                'email' => $email,
+                'username' => 'connect_'.$connectId,
+                'first_name' => (string) ($data['first_name'] ?? ''),
+                'last_name' => (string) ($data['last_name'] ?? ''),
+                'password' => Hash::make(Str::password(32)),
+                'status' => 1,
+                'is_banned' => 0,
+                'user_type' => 'user',
+                'login_type' => 'otp',
+                'email_verified_at' => now(),
+            ])->save();
+
+            return $user;
+        } catch (UniqueConstraintViolationException $exception) {
+            // A parallel request may have created this same viewer.
+            return $this->findViewer($data) ?? throw $exception;
+        }
     }
 
     public function viewerIsActive(User $user): bool
     {
         return ! $user->trashed() && (int) $user->status === 1 && (int) $user->is_banned === 0;
-    }
-
-    private function linkViewer(User $user, array $data): void
-    {
-        $coreUserId = (int) ($data['core_user_id'] ?? 0);
-        $connectUserId = (int) ($data['connect_user_id'] ?? 0);
-        $links = [];
-
-        if ($coreUserId > 0 && ! $user->network_user_id) {
-            $links += ['network_user_id' => $coreUserId, 'is_network_user' => 1];
-        }
-        if ($connectUserId > 0 && ! $user->connect_user_id
-            && ! User::withTrashed()->where('connect_user_id', $connectUserId)->exists()) {
-            $links['connect_user_id'] = $connectUserId;
-        }
-        if ($links !== []) {
-            $user->forceFill($links)->save();
-        }
     }
 
     public function activate(array $data): array

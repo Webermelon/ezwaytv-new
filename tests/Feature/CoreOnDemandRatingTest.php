@@ -56,14 +56,14 @@ class CoreOnDemandRatingTest extends TestCase
         $user = $this->user(['email' => 'same@example.test', 'connect_user_id' => 77]);
         DB::table('author_channel_ratings')->insert(['author_channel_id' => $this->channel->id, 'user_id' => $user->id, 'rating' => 5]);
         $this->core('GET', ['connect_user_id' => 77])->assertJsonPath('data.user_rating', 5);
-        $this->core('POST', ['core_user_id' => 9, 'connect_user_id' => 77, 'email' => 'SAME@example.test', 'rating' => 3])->assertOk()->assertJsonPath('data.count', 1);
-        $this->assertSame(9, (int) $user->refresh()->network_user_id);
+        $this->core('POST', ['core_user_id' => 77, 'connect_user_id' => 77, 'email' => 'SAME@example.test', 'rating' => 3])->assertOk()->assertJsonPath('data.count', 1);
+        $this->assertNull($user->refresh()->network_user_id);
     }
 
     public function test_reading_never_creates_an_account_but_first_rating_does(): void
     {
         $before = User::count();
-        $viewer = ['core_user_id' => 50, 'connect_user_id' => 60, 'email' => 'new@example.test', 'first_name' => 'New'];
+        $viewer = ['core_user_id' => 60, 'connect_user_id' => 60, 'email' => 'new@example.test', 'first_name' => 'New'];
         $this->core('GET', $viewer)->assertOk()->assertJsonPath('data.can_rate', true)->assertJsonPath('data.user_rating', null);
         $this->core('DELETE', $viewer)->assertOk();
         $this->core('GET')->assertOk()->assertJsonPath('data.can_rate', false);
@@ -72,7 +72,7 @@ class CoreOnDemandRatingTest extends TestCase
         $this->core('POST', $viewer + ['rating' => 5])->assertOk();
         $this->core('POST', $viewer + ['rating' => 4])->assertOk()->assertJsonPath('data.count', 1);
         $this->assertSame($before + 1, User::count());
-        $this->assertDatabaseHas('users', ['email' => 'new@example.test', 'network_user_id' => 50, 'connect_user_id' => 60]);
+        $this->assertDatabaseHas('users', ['email' => 'new@example.test', 'network_user_id' => null, 'connect_user_id' => 60]);
     }
 
     public function test_owner_cannot_rate(): void
@@ -103,6 +103,54 @@ class CoreOnDemandRatingTest extends TestCase
         $viewer = ['core_user_id' => 21, 'email' => 'taken@example.test'];
         $this->core('GET', $viewer)->assertOk()->assertJsonPath('data.can_rate', false);
         $this->core('POST', $viewer + ['rating' => 1])->assertStatus(409);
+    }
+
+    public function test_legacy_link_needs_review_until_connect_id_is_corrected(): void
+    {
+        $user = $this->user(['email' => 'member@example.test', 'network_user_id' => 10705, 'connect_user_id' => 10705]);
+        $viewer = ['core_user_id' => 2536, 'connect_user_id' => 2536, 'legacy_network_user_id' => 10705, 'email' => ' MEMBER@example.test '];
+        DB::table('author_channel_ratings')->insert(['author_channel_id' => $this->channel->id, 'user_id' => $user->id, 'rating' => 4]);
+
+        $this->core('GET', $viewer)->assertOk()->assertJsonPath('data.can_rate', false)->assertJsonPath('data.user_rating', null);
+        $this->core('POST', $viewer + ['rating' => 5])->assertStatus(409);
+        $this->core('DELETE', $viewer)->assertStatus(409);
+        $this->assertSame(4, (int) DB::table('author_channel_ratings')->where('user_id', $user->id)->value('rating'));
+
+        $user->forceFill(['connect_user_id' => 2536])->saveQuietly();
+        $this->core('GET', $viewer)->assertOk()->assertJsonPath('data.can_rate', true)->assertJsonPath('data.user_rating', 4);
+        $this->core('POST', $viewer + ['rating' => 5])->assertOk()->assertJsonPath('data.user_rating', 5);
+        $this->core('DELETE', $viewer)->assertOk()->assertJsonPath('data.user_rating', null);
+        $this->assertSame(10705, (int) $user->refresh()->network_user_id);
+    }
+
+    public function test_general_sync_keeps_corrected_legacy_network_link(): void
+    {
+        $member = $this->user(['email' => 'member@example.test', 'network_user_id' => 10705, 'connect_user_id' => 2536]);
+        $other = $this->user(['email' => 'other@example.test', 'network_user_id' => 2536, 'connect_user_id' => 9999]);
+
+        $resolved = app(\App\Services\CoreTvAccessService::class)->syncUser([
+            'core_user_id' => 2536,
+            'connect_user_id' => 2536,
+            'email' => 'member@example.test',
+        ]);
+
+        $this->assertSame($member->id, $resolved->id);
+        $this->assertSame(10705, (int) $member->refresh()->network_user_id);
+        $this->assertSame(2536, (int) $other->refresh()->network_user_id);
+    }
+
+    public function test_connect_id_collision_or_email_disagreement_never_uses_wrong_account(): void
+    {
+        $wrong = $this->user(['connect_user_id' => 2536, 'email' => 'other@example.test']);
+        $right = $this->user(['connect_user_id' => 10705, 'network_user_id' => 10705, 'email' => 'member@example.test']);
+        $viewer = ['core_user_id' => 2536, 'connect_user_id' => 2536, 'email' => 'member@example.test'];
+        DB::table('author_channel_ratings')->insert(['author_channel_id' => $this->channel->id, 'user_id' => $right->id, 'rating' => 4]);
+
+        $this->core('GET', $viewer)->assertOk()->assertJsonPath('data.user_rating', null)->assertJsonPath('data.can_rate', false);
+        $this->core('POST', $viewer + ['rating' => 5])->assertStatus(409);
+        $this->core('DELETE', $viewer)->assertStatus(409);
+        $this->assertDatabaseMissing('author_channel_ratings', ['user_id' => $wrong->id]);
+        $this->assertDatabaseHas('author_channel_ratings', ['user_id' => $right->id, 'rating' => 4]);
     }
 
     public function test_validation_and_hidden_channels(): void
@@ -168,7 +216,7 @@ class CoreOnDemandRatingTest extends TestCase
     private function user(array $attributes = []): User
     {
         $user = new User;
-        $user->forceFill($attributes + ['email' => uniqid('u', true).'@example.test', 'password' => 'x', 'status' => 1, 'is_banned' => 0, 'user_type' => 'user'])->saveQuietly();
+        $user->forceFill(($attributes + ['connect_user_id' => $attributes['network_user_id'] ?? null]) + ['email' => uniqid('u', true).'@example.test', 'password' => 'x', 'status' => 1, 'is_banned' => 0, 'user_type' => 'user'])->saveQuietly();
 
         return $user;
     }
