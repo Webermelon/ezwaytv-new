@@ -7,8 +7,8 @@ import { isNativeIosApp } from '@/lib/native-platform'
 import type { MediaItem } from '@/modules/home/types'
 import { loadChannelRating, removeChannelRating, saveChannelRating, type ChannelRatingSummary } from './ondemandApi'
 
-/** Channel ratings are temporarily hidden. Set to true and rebuild to show them again. */
-export const SHOW_CHANNEL_RATINGS: boolean = false
+/** Set to false and rebuild to hide channel ratings across the website. */
+export const SHOW_CHANNEL_RATINGS: boolean = true
 
 const STARS = [1, 2, 3, 4, 5]
 const LABELS = ['', 'Poor', 'Fair', 'Good', 'Great', 'Excellent']
